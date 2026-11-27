@@ -1,0 +1,21 @@
+# Ignorar node_modules - o EAS instala as dependências na cloud
+node_modules/
+
+# Ficheiros de ambiente local
+.env.local
+.env.*.local
+
+# Ficheiros do editor
+.vscode/
+.idea/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Cache do Expo
+.expo/
+
+# Ficheiros do sistema
+.DS_Store
+Thumbs.db

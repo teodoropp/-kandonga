@@ -1,0 +1,107 @@
+version: '3.8'
+
+services:
+  database:
+    image: postgres:15-alpine
+    container_name: meustock-postgres
+    restart: always
+    command: >
+      postgres
+      -c shared_buffers=1GB
+      -c effective_cache_size=2GB
+      -c work_mem=32MB
+      -c maintenance_work_mem=256MB
+      -c max_connections=150
+    environment:
+      POSTGRES_USER: meustock_admin
+      POSTGRES_PASSWORD: StrongPasswordKandonga2026
+      POSTGRES_DB: meustock_db
+    ports:
+      - "127.0.0.1:5432:5432" # Exposto apenas localmente no servidor
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - meustock-network
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 3072M # 3 GB RAM
+        reservations:
+          memory: 1024M
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meustock_admin -d meustock_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: meustock-redis
+    restart: always
+    command: redis-server --maxmemory 450mb --maxmemory-policy allkeys-lru --appendonly yes
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - meustock-network
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M # 512 MB RAM
+        reservations:
+          memory: 128M
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: meustock-api
+    restart: always
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      NODE_OPTIONS: "--max-old-space-size=2560"
+      API_BASE_URL: "https://api.nomeapp.ao"
+      DATABASE_URL: "postgresql://meustock_admin:StrongPasswordKandonga2026@database:5432/meustock_db?schema=public"
+      REDIS_URL: "redis://redis:6379"
+      JWT_SECRET: "kandonga-super-secret-key-egate-cloud-2026-production-token"
+      UPLOAD_DIR: "/var/www/meustock/uploads"
+      ALLOWED_ORIGINS: "https://nomeapp.ao,https://dashboard.nomeapp.ao,https://api.nomeapp.ao"
+    volumes:
+      - uploads_data:/var/www/meustock/uploads
+    networks:
+      - meustock-network
+    deploy:
+      resources:
+        limits:
+          cpus: '3.0'
+          memory: 3072M # 3 GB RAM
+        reservations:
+          memory: 512M
+    depends_on:
+      database:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+networks:
+  meustock-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  uploads_data:
+    driver: local

@@ -1,0 +1,6 @@
+{
+  "name": "+Kandonga",
+  "description": "Uma aplicação moderna e elegante para gestão de stock, registo de vendas e controlo de fiados para pequenos negócios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

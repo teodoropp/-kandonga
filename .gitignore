@@ -1,0 +1,56 @@
+# Dependências e builds
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+build/
+/build
+builds/
+/captures
+.expo/
+**/.expo/
+
+# Android / Gradle / IDE
+*.iml
+.gradle
+**/.gradle
+.kotlin
+**/.kotlin
+.idea/
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+.externalNativeBuild
+.cxx
+local.properties
+/local.properties
+
+# Variáveis de ambiente e segredos (NUNCA enviar para o GitHub)
+.env
+**/.env
+.env.local
+**/.env.local
+.env.*.local
+!.env.example
+!**/.env.example
+
+# Keystores, certificados e binários Android
+*.jks
+*.keystore
+debug.keystore
+key.properties
+*.pem
+*.apk
+*.aab
+
+# Ficheiros de upload privados e públicos em runtime
+backend/uploads/
+backend/uploads_privados/
+
+# Sistema / Logs
+.DS_Store
+Thumbs.db
+*.log

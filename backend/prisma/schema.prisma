@@ -1,0 +1,428 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
+}
+
+enum Cargo {
+  ADMINISTRADOR
+  OPERADOR
+}
+
+enum EstadoLoja {
+  ATIVA
+  BLOQUEADA
+  SUSPENSA
+}
+
+enum PlanoLoja {
+  GRATIS
+  PRO
+  EMPRESARIAL
+}
+
+enum EstadoAssinatura {
+  PENDENTE
+  ATIVA
+  EXPIRADA
+  CANCELADA
+  SUSPENSA
+}
+
+enum EstadoPagamento {
+  AGUARDANDO_COMPROVATIVO
+  PENDENTE_VERIFICACAO
+  APROVADO
+  REJEITADO
+  CANCELADO
+}
+
+enum TipoMetodoPagamento {
+  MULTICAIXA_EXPRESS
+  TRANSFERENCIA_BANCARIA
+}
+
+model Utilizador {
+  id               String             @id @default(uuid())
+  email            String             @unique
+  nome             String
+  palavraPasse     String             @map("palavra_passe")
+  pinHash          String?            @map("pin_hash")
+  cargo            Cargo              @default(OPERADOR)
+  telefone         String?
+  lojaTrabalhadaId String?            @map("loja_trabalhada_id")
+  dataCriacao      DateTime           @default(now()) @map("data_criacao")
+  dataAtualizacao  DateTime           @updatedAt @map("data_atualizacao")
+  vendas           Venda[]
+  lojas            Loja[]
+  pedidosPagamento PedidoPagamento[]
+
+  @@map("utilizadores")
+}
+
+model Loja {
+  id                  String                @id @default(uuid())
+  nomeLoja            String                @map("nome_loja")
+  nif                 String?               @unique
+  endereco            String
+  telefone            String
+  estado              EstadoLoja            @default(ATIVA)
+  plano               PlanoLoja             @default(GRATIS)
+  limiteProdutos      Int                   @default(1000) @map("limite_produtos")
+  proprietarioId      String                @map("proprietario_id")
+  proprietario        Utilizador            @relation(fields: [proprietarioId], references: [id], onDelete: Cascade)
+  dataCriacao         DateTime              @default(now()) @map("data_criacao")
+  dataAtualizacao     DateTime              @updatedAt @map("data_atualizacao")
+  produtos            Produto[]
+  vendas              Venda[]
+  fiados              Fiado[]
+  fornecedores        Fornecedor[]
+  alertas             AlertaGlobal[]
+  documentos          DocumentoLoja[]
+  pedidosSuporte      PedidoSuporte[]
+  assinaturas         Assinatura[]
+  pedidosPagamento    PedidoPagamento[]
+  historicoAssinatura HistoricoAssinatura[]
+
+  @@map("lojas")
+}
+
+model Produto {
+  id                String            @id @default(uuid())
+  lojaId            String?           @map("loja_id")
+  loja              Loja?             @relation(fields: [lojaId], references: [id], onDelete: Cascade)
+  codigoBarras      String?           @map("codigo_barras")
+  nome              String
+  descricao         String?
+  categoria         String
+  precoVenda        Decimal           @db.Decimal(12, 2) @map("preco_venda")
+  precoCusto        Decimal           @db.Decimal(12, 2) @map("preco_custo")
+  quantidadeStock   Int               @default(0) @map("quantidade_stock")
+  limiteMinimoStock Int               @default(5) @map("limite_minimo_stock")
+  unidade           String            @default("un")
+  imagemUri         String?           @map("imagem_uri")
+  dataCriacao       DateTime          @default(now()) @map("data_criacao")
+  dataAtualizacao   DateTime          @updatedAt @map("data_atualizacao")
+  movimentosStock   MovimentoStock[]
+  itensVenda        ItemVenda[]
+
+  @@map("produtos")
+}
+
+model MovimentoStock {
+  id          String    @id @default(uuid())
+  produtoId   String    @map("produto_id")
+  produto     Produto   @relation(fields: [produtoId], references: [id], onDelete: Cascade)
+  quantidade  Int
+  tipo        String    // "ENTRADA" ou "SAIDA"
+  motivo      String?   // "Ajuste", "Venda", "Compra", "Stock Inicial", "Danos"
+  dataCriacao DateTime  @default(now()) @map("data_criacao")
+
+  @@map("movimentos_stock")
+}
+
+model Venda {
+  id              String       @id @default(uuid())
+  lojaId          String?      @map("loja_id")
+  loja            Loja?        @relation(fields: [lojaId], references: [id], onDelete: Cascade)
+  numeroFatura    String       @unique @map("numero_fatura")
+  utilizadorId    String?      @map("utilizador_id")
+  utilizador      Utilizador?  @relation(fields: [utilizadorId], references: [id])
+  nomeCliente     String?      @map("nome_cliente")
+  telefoneCliente String?      @map("telefone_cliente")
+  metodoPagamento String       @map("metodo_pagamento") // "DINHEIRO", "MULTICAIXA", "FIADO", "TRANSFERENCIA"
+  valorTotal      Decimal      @db.Decimal(12, 2) @map("valor_total")
+  lucroTotal      Decimal      @db.Decimal(12, 2) @map("lucro_total")
+  observacoes     String?
+  dataCriacao     DateTime     @default(now()) @map("data_criacao")
+  itens           ItemVenda[]
+
+  @@map("vendas")
+}
+
+model ItemVenda {
+  id            String    @id @default(uuid())
+  vendaId       String    @map("venda_id")
+  venda         Venda     @relation(fields: [vendaId], references: [id], onDelete: Cascade)
+  produtoId     String    @map("produto_id")
+  produto       Produto   @relation(fields: [produtoId], references: [id])
+  nomeProduto   String    @map("nome_produto")
+  quantidade    Int
+  precoUnitario Decimal   @db.Decimal(12, 2) @map("preco_unitario")
+  subtotal      Decimal   @db.Decimal(12, 2)
+  lucroItem     Decimal   @db.Decimal(12, 2) @map("lucro_item")
+
+  @@map("itens_venda")
+}
+
+model Fiado {
+  id              String    @id @default(uuid())
+  lojaId          String?   @map("loja_id")
+  loja            Loja?     @relation(fields: [lojaId], references: [id], onDelete: Cascade)
+  nomeCliente     String    @map("nome_cliente")
+  telefoneCliente String?   @map("telefone_cliente")
+  valorOriginal   Decimal   @db.Decimal(12, 2) @map("valor_original")
+  valorLiquidado  Decimal   @default(0) @db.Decimal(12, 2) @map("valor_liquidado")
+  valorPendente   Decimal   @db.Decimal(12, 2) @map("valor_pendente")
+  dataEmissao     DateTime  @default(now()) @map("data_emissao")
+  dataVencimento  DateTime  @map("data_vencimento")
+  estaLiquidado   Boolean   @default(false) @map("esta_liquidado")
+  observacoes     String?
+  dataCriacao     DateTime  @default(now()) @map("data_criacao")
+
+  @@map("fiados")
+}
+
+model Fornecedor {
+  id                   String    @id @default(uuid())
+  lojaId               String?   @map("loja_id")
+  loja                 Loja?     @relation(fields: [lojaId], references: [id], onDelete: Cascade)
+  nomeEmpresa          String    @map("nome_empresa")
+  contacto             String
+  categoriaFornecida   String    @map("categoria_fornecida")
+  localizacao          String
+  descricao            String?
+  horarioFuncionamento String?   @map("horario_funcionamento")
+  dataCriacao          DateTime  @default(now()) @map("data_criacao")
+
+  @@map("fornecedores")
+}
+
+model BannerPublicidade {
+  id                    String    @id @default(uuid())
+  titulo                String
+  subtitulo             String
+  textoBotao            String    @default("Saber Mais ➔") @map("texto_botao")
+  etiquetaBadge         String    @default("Patrocinado") @map("etiqueta_badge")
+  imagemUrl             String    @map("imagem_url")
+  linkDestino           String?   @map("link_destino")
+  ativo                 Boolean   @default(true)
+  tempoExibicaoSegundos Int       @default(5) @map("tempo_exibicao_segundos")
+  ordem                 Int       @default(0)
+  totalVisualizacoes    Int       @default(0) @map("total_visualizacoes")
+  totalCliques          Int       @default(0) @map("total_cliques")
+  dataInicio            DateTime? @map("data_inicio")
+  dataFim               DateTime? @map("data_fim")
+  dataCriacao           DateTime  @default(now()) @map("data_criacao")
+
+  @@map("banners_publicidade")
+}
+
+model AlertaGlobal {
+  id          String    @id @default(uuid())
+  titulo      String
+  mensagem    String
+  tipo        String    @default("INFO") // "INFO", "AVISO", "URGENTE", "MANUTENCAO"
+  ativo       Boolean   @default(true)
+  lojaId      String?   @map("loja_id")
+  loja        Loja?     @relation(fields: [lojaId], references: [id], onDelete: Cascade)
+  dataCriacao DateTime  @default(now()) @map("data_criacao")
+
+  @@map("alertas_globais")
+}
+
+model RegistoAuditoria {
+  id          String    @id @default(uuid())
+  acao        String
+  detalhes    String
+  adminNome   String    @map("admin_nome")
+  dataCriacao DateTime  @default(now()) @map("data_criacao")
+
+  @@map("registos_auditoria")
+}
+
+model PedidoSuporte {
+  id              String    @id @default(uuid())
+  assunto         String
+  mensagem        String
+  status          String    @default("PENDENTE") // "PENDENTE" ou "RESOLVIDO"
+  lojaNome        String    @map("loja_nome")
+  proprietarioNome String   @map("proprietario_nome")
+  telefone        String
+  lojaId          String?   @map("loja_id")
+  loja            Loja?     @relation(fields: [lojaId], references: [id], onDelete: Cascade)
+  dataCriacao     DateTime  @default(now()) @map("data_criacao")
+  dataAtualizacao DateTime  @updatedAt @map("data_atualizacao")
+
+  @@map("pedidos_suporte")
+}
+
+model DocumentoLoja {
+  id          String    @id @default(uuid())
+  tipo        String
+  titulo      String
+  numero      String?
+  emissor     String?
+  validade    String?
+  status      String    @default("PENDENTE") // "VÁLIDO", "VERIFICADO", "PENDENTE", "EXPIRADO"
+  tamanho     String?
+  dataEmissao String?   @map("data_emissao")
+  url         String?
+  lojaId      String    @map("loja_id")
+  loja        Loja      @relation(fields: [lojaId], references: [id], onDelete: Cascade)
+  dataCriacao DateTime  @default(now()) @map("data_criacao")
+
+  @@map("documentos_loja")
+}
+
+model RegistoBackup {
+  id               String    @id @default(uuid())
+  nomeFicheiro     String    @map("nome_ficheiro")
+  tamanhoBytes     Int       @map("tamanho_bytes")
+  adminResponsavel String    @map("admin_responsavel")
+  url              String?
+  dataCriacao      DateTime  @default(now()) @map("data_criacao")
+
+  @@map("registos_backup")
+}
+
+model DefinicoesGlobais {
+  id                 String    @id @default("default") // Apenas um registo
+  nomePlataforma     String    @default("+Kandonga") @map("nome_plataforma")
+  versaoMinimaApp    String    @default("1.0.0") @map("versao_minima_app")
+  contactoWhatsApp   String    @default("") @map("contacto_whatsapp")
+  emailSuporte       String    @default("") @map("email_suporte")
+  modoManutencao     Boolean   @default(false) @map("modo_manutencao")
+  dataAtualizacao    DateTime  @updatedAt @map("data_atualizacao")
+
+  @@map("definicoes_globais")
+}
+
+model Plano {
+  id                 String            @id @default(uuid())
+  codigo             String            @unique // "ESSENCIAL", "PROFISSIONAL"
+  nome               String
+  descricao          String
+  precoMensal        Decimal           @db.Decimal(12, 2) @map("preco_mensal")
+  moeda              String            @default("Kz")
+  duracaoDias        Int               @default(30) @map("duracao_dias") // 0 = permanente / sempre
+  limiteProdutos     Int               @default(1000) @map("limite_produtos")
+  limiteUtilizadores Int               @default(1) @map("limite_utilizadores")
+  funcionalidades    Json              // Array de { codigo, nome, incluida }
+  destaque           Boolean           @default(false)
+  ativo              Boolean           @default(true)
+  ordem              Int               @default(0)
+  dataCriacao        DateTime          @default(now()) @map("data_criacao")
+  dataAtualizacao    DateTime          @updatedAt @map("data_atualizacao")
+  assinaturas        Assinatura[]
+  pedidosPagamento   PedidoPagamento[]
+
+  @@map("planos")
+}
+
+model Assinatura {
+  id                         String                @id @default(uuid())
+  lojaId                     String                @map("loja_id")
+  loja                       Loja                  @relation(fields: [lojaId], references: [id], onDelete: Cascade)
+  planoId                    String                @map("plano_id")
+  plano                      Plano                 @relation(fields: [planoId], references: [id])
+  estado                     EstadoAssinatura      @default(ATIVA)
+  dataInicio                 DateTime?             @map("data_inicio")
+  dataExpiracao              DateTime?             @map("data_expiracao")
+  proximaRenovacao           DateTime?             @map("proxima_renovacao")
+  renovacaoAutomatica        Boolean               @default(false) @map("renovacao_automatica")
+  motivoSuspensao            String?               @map("motivo_suspensao")
+  criadoPorAdmin             String?               @map("criado_por_admin")
+  ultimoAlertaVencimentoDias Int?                  @map("ultimo_alerta_vencimento_dias")
+  dataCriacao                DateTime              @default(now()) @map("data_criacao")
+  dataAtualizacao            DateTime              @updatedAt @map("data_atualizacao")
+  pedidosPagamento           PedidoPagamento[]
+  historico                  HistoricoAssinatura[]
+
+  @@index([lojaId, estado])
+  @@index([dataExpiracao])
+  @@map("assinaturas")
+}
+
+model MetodoPagamentoConfig {
+  id              String              @id @default(uuid())
+  tipo            TipoMetodoPagamento @unique
+  nomeExibicao    String              @map("nome_exibicao")
+  telefoneExpress String?             @map("telefone_express")
+  nomeBanco       String?             @map("nome_banco")
+  nomeTitular     String              @map("nome_titular")
+  iban            String?
+  numeroConta     String?             @map("numero_conta")
+  instrucoes      String?
+  ativo           Boolean             @default(true)
+  dataAtualizacao DateTime            @updatedAt @map("data_atualizacao")
+
+  @@map("metodos_pagamento_config")
+}
+
+model PedidoPagamento {
+  id                        String                  @id @default(uuid())
+  referencia                String                  @unique
+  lojaId                    String                  @map("loja_id")
+  loja                      Loja                    @relation(fields: [lojaId], references: [id], onDelete: Cascade)
+  utilizadorId              String                  @map("utilizador_id")
+  utilizador                Utilizador              @relation(fields: [utilizadorId], references: [id], onDelete: Cascade)
+  assinaturaId              String                  @map("assinatura_id")
+  assinatura                Assinatura              @relation(fields: [assinaturaId], references: [id], onDelete: Cascade)
+  planoId                   String                  @map("plano_id")
+  plano                     Plano                   @relation(fields: [planoId], references: [id])
+  tipoPedido                String                  @default("UPGRADE") @map("tipo_pedido") // "UPGRADE", "RENOVACAO"
+  valorEsperado             Decimal                 @db.Decimal(12, 2) @map("valor_esperado")
+  metodoEscolhido           TipoMetodoPagamento     @map("metodo_escolhido")
+  estado                    EstadoPagamento         @default(AGUARDANDO_COMPROVATIVO)
+  motivoRejeicao            String?                 @map("motivo_rejeicao")
+  adminResponsavelId        String?                 @map("admin_responsavel_id")
+  adminResponsavelNome      String?                 @map("admin_responsavel_nome")
+  dataDecisao               DateTime?               @map("data_decisao")
+  dataSubmissaoComprovativo DateTime?               @map("data_submissao_comprovativo")
+  dataCriacao               DateTime                @default(now()) @map("data_criacao")
+  dataAtualizacao           DateTime                @updatedAt @map("data_atualizacao")
+  comprovativos             ComprovativoPagamento[]
+
+  @@index([lojaId, estado])
+  @@index([estado, dataCriacao])
+  @@map("pedidos_pagamento")
+}
+
+model ComprovativoPagamento {
+  id                       String              @id @default(uuid())
+  pedidoPagamentoId        String              @map("pedido_pagamento_id")
+  pedidoPagamento          PedidoPagamento     @relation(fields: [pedidoPagamentoId], references: [id], onDelete: Cascade)
+  nomeTitularTransferencia String              @map("nome_titular_transferencia")
+  metodoPagamento          TipoMetodoPagamento @map("metodo_pagamento")
+  valorTransferido         Decimal             @db.Decimal(12, 2) @map("valor_transferido")
+  dataTransferencia        DateTime            @map("data_transferencia")
+  referenciaBancaria       String?             @map("referencia_bancaria")
+  observacoes              String?
+  nomeFicheiroOriginal     String              @map("nome_ficheiro_original")
+  nomeFicheiroServidor     String              @map("nome_ficheiro_servidor")
+  caminhoPrivado           String              @map("caminho_privado")
+  mimeType                 String              @map("mime_type")
+  tamanhoBytes             Int                 @map("tamanho_bytes")
+  hashFicheiro             String              @map("hash_ficheiro")
+  dataEnvio                DateTime            @default(now()) @map("data_envio")
+
+  @@index([pedidoPagamentoId])
+  @@index([hashFicheiro])
+  @@map("comprovativos_pagamento")
+}
+
+model HistoricoAssinatura {
+  id                  String     @id @default(uuid())
+  assinaturaId        String     @map("assinatura_id")
+  assinatura          Assinatura @relation(fields: [assinaturaId], references: [id], onDelete: Cascade)
+  lojaId              String     @map("loja_id")
+  loja                Loja       @relation(fields: [lojaId], references: [id], onDelete: Cascade)
+  planoAnteriorCodigo String?    @map("plano_anterior_codigo")
+  planoNovoCodigo     String     @map("plano_novo_codigo")
+  estadoAnterior      String?    @map("estado_anterior")
+  estadoNovo          String     @map("estado_novo")
+  acao                String     // "SOLICITACAO", "COMPROVATIVO_ENVIADO", "APROVACAO_PAGAMENTO", "REJEICAO_PAGAMENTO", "RENOVACAO", "EXPIRACAO", "CANCELAMENTO", "SUSPENSAO", "REATIVACAO", "ATRIBUICAO_ADMIN"
+  detalhes            String
+  autorNome           String     @map("autor_nome")
+  pedidoPagamentoId   String?    @map("pedido_pagamento_id")
+  dataCriacao         DateTime   @default(now()) @map("data_criacao")
+
+  @@index([lojaId, dataCriacao])
+  @@index([assinaturaId])
+  @@map("historico_assinaturas")
+}
