@@ -1,22 +1,23 @@
 /**
  * Middleware de Upload Seguro de Comprovativos de Pagamento
  *
- * - Armazena os comprovativos num diretório PRIVADO fora de /uploads público
+ * - Em Node.js tradicional: armazena em diretório PRIVADO fora de /uploads público
+ * - Em Cloudflare Workers: utiliza memória (memoryStorage) e grava em KV ou Base64 na Neon BD
  * - Valida extensão (.jpg, .jpeg, .png, .webp, .pdf), mimetype e tamanho (máx. 10 MB)
- * - Valida os magic bytes do ficheiro após gravação e calcula o hash SHA-256
+ * - Valida os magic bytes do ficheiro e calcula o hash SHA-256
  */
 import multer from "multer";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import { Request, Response, NextFunction } from "express";
+import { ehAmbienteCloudflareWorker, obterBindingsWorker } from "../config/runtime.config";
 
-export const COMPROVATIVOS_PRIVADOS_DIR = path.resolve(
-  __dirname,
-  "../../uploads_privados/comprovativos"
-);
+export const COMPROVATIVOS_PRIVADOS_DIR = ehAmbienteCloudflareWorker()
+  ? "/tmp/comprovativos"
+  : path.resolve(__dirname, "../../uploads_privados/comprovativos");
 
-if (!fs.existsSync(COMPROVATIVOS_PRIVADOS_DIR)) {
+if (!ehAmbienteCloudflareWorker() && !fs.existsSync(COMPROVATIVOS_PRIVADOS_DIR)) {
   try {
     fs.mkdirSync(COMPROVATIVOS_PRIVADOS_DIR, { recursive: true });
   } catch (err) {
@@ -26,19 +27,21 @@ if (!fs.existsSync(COMPROVATIVOS_PRIVADOS_DIR)) {
 
 const MAX_COMPROVATIVO_BYTES = 10 * 1024 * 1024; // 10 MB
 
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    if (!fs.existsSync(COMPROVATIVOS_PRIVADOS_DIR)) {
-      fs.mkdirSync(COMPROVATIVOS_PRIVADOS_DIR, { recursive: true });
-    }
-    cb(null, COMPROVATIVOS_PRIVADOS_DIR);
-  },
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() || ".bin";
-    const randomId = crypto.randomBytes(12).toString("hex");
-    cb(null, `comp-${Date.now()}-${randomId}${ext}`);
-  },
-});
+const storage = ehAmbienteCloudflareWorker()
+  ? multer.memoryStorage()
+  : multer.diskStorage({
+      destination: (_req, _file, cb) => {
+        if (!fs.existsSync(COMPROVATIVOS_PRIVADOS_DIR)) {
+          fs.mkdirSync(COMPROVATIVOS_PRIVADOS_DIR, { recursive: true });
+        }
+        cb(null, COMPROVATIVOS_PRIVADOS_DIR);
+      },
+      filename: (_req, file, cb) => {
+        const ext = path.extname(file.originalname).toLowerCase() || ".bin";
+        const randomId = crypto.randomBytes(12).toString("hex");
+        cb(null, `comp-${Date.now()}-${randomId}${ext}`);
+      },
+    });
 
 export const comprovativoUploadMiddleware = multer({
   storage,
@@ -64,7 +67,7 @@ export const comprovativoUploadMiddleware = multer({
  * Valida a assinatura binária (magic bytes) de um buffer para garantir que não é
  * um ficheiro executável ou script disfarçado de imagem/PDF.
  */
-export function validarMagicBytesComprovativo(buffer: Buffer, mimeType: string): boolean {
+export function validarMagicBytesComprovativo(buffer: Buffer, _mimeType: string): boolean {
   if (!buffer || buffer.length < 4) return false;
 
   // PDF: %PDF (25 50 44 46)
@@ -112,10 +115,30 @@ export function calcularHashFicheiro(buffer: Buffer): string {
 }
 
 /**
+ * Persiste o buffer do comprovativo em KV (se configurado), Data URL na BD (Workers),
+ * ou ficheiro em disco privado (Node.js local).
+ */
+async function armazenarComprovativoSemDisco(
+  buffer: Buffer,
+  nomeServidor: string,
+  mimeType: string
+): Promise<string> {
+  const bindings = obterBindingsWorker();
+  if (bindings?.KV_COMPROVATIVOS) {
+    const chaveKv = `comprovativo:${nomeServidor}`;
+    await bindings.KV_COMPROVATIVOS.put(chaveKv, buffer.toString("base64"));
+    return `kv:${chaveKv}`;
+  }
+
+  // Armazenamento direto seguro em Base64 Data URL na base de dados Neon (100% gratuito, sem R2)
+  return `data:${mimeType};base64,${buffer.toString("base64")}`;
+}
+
+/**
  * Processa tanto uploads via multipart/form-data (`req.file`) como uploads via JSON base64
  * (`req.body.ficheiroBase64`), útil para compatibilidade total entre React Native Web e Android/iOS.
  */
-export const processarFicheiroComprovativo = (
+export const processarFicheiroComprovativo = async (
   req: Request,
   res: Response,
   next: NextFunction
@@ -123,20 +146,31 @@ export const processarFicheiroComprovativo = (
   try {
     // Caso 1: enviado via multipart/form-data (Multer)
     if (req.file) {
-      const buffer = fs.readFileSync(req.file.path);
+      const buffer = req.file.buffer ? req.file.buffer : fs.readFileSync(req.file.path);
       if (!validarMagicBytesComprovativo(buffer, req.file.mimetype)) {
-        try {
-          fs.unlinkSync(req.file.path);
-        } catch {}
+        if (req.file.path) {
+          try {
+            fs.unlinkSync(req.file.path);
+          } catch {}
+        }
         return res.status(400).json({
           error:
             "O ficheiro enviado está corrompido ou não corresponde a uma imagem (JPG/PNG/WEBP) ou PDF válido.",
         });
       }
+
+      const ext = path.extname(req.file.originalname).toLowerCase() || ".jpg";
+      const randomId = crypto.randomBytes(12).toString("hex");
+      const nomeServidor = req.file.filename || `comp-${Date.now()}-${randomId}${ext}`;
+
+      const caminhoPrivado = ehAmbienteCloudflareWorker()
+        ? await armazenarComprovativoSemDisco(buffer, nomeServidor, req.file.mimetype)
+        : req.file.path;
+
       (req as any).comprovativoProcessado = {
         nomeOriginal: req.file.originalname,
-        nomeServidor: req.file.filename,
-        caminhoPrivado: req.file.path,
+        nomeServidor,
+        caminhoPrivado,
         mimeType: req.file.mimetype,
         tamanhoBytes: req.file.size,
         hashFicheiro: calcularHashFicheiro(buffer),
@@ -187,9 +221,14 @@ export const processarFicheiroComprovativo = (
       const ext = extMap[mimeDetectado.toLowerCase()] || ".jpg";
       const randomId = crypto.randomBytes(12).toString("hex");
       const nomeServidor = `comp-${Date.now()}-${randomId}${ext}`;
-      const caminhoPrivado = path.join(COMPROVATIVOS_PRIVADOS_DIR, nomeServidor);
 
-      fs.writeFileSync(caminhoPrivado, buffer);
+      let caminhoPrivado: string;
+      if (ehAmbienteCloudflareWorker()) {
+        caminhoPrivado = await armazenarComprovativoSemDisco(buffer, nomeServidor, mimeDetectado);
+      } else {
+        caminhoPrivado = path.join(COMPROVATIVOS_PRIVADOS_DIR, nomeServidor);
+        fs.writeFileSync(caminhoPrivado, buffer);
+      }
 
       (req as any).comprovativoProcessado = {
         nomeOriginal: nomeFicheiro || `comprovativo${ext}`,

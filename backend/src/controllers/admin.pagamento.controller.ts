@@ -1,6 +1,7 @@
 import { Response, NextFunction } from "express";
 import { AuthenticatedRequest } from "../middlewares/auth.middleware";
 import { AdminPagamentoService } from "../services/admin.pagamento.service";
+import { obterBindingsWorker } from "../config/runtime.config";
 import { TipoMetodoPagamento } from "@prisma/client";
 
 export class AdminPagamentoController {
@@ -80,6 +81,26 @@ export class AdminPagamentoController {
         `inline; filename="${encodeURIComponent(comp.nomeFicheiroOriginal)}"`
       );
       res.setHeader("Cache-Control", "private, max-age=300");
+
+      // Suporte para comprovativos guardados na BD (Data URL) ou Cloudflare KV
+      if (comp.caminhoPrivado.startsWith("data:")) {
+        const match = comp.caminhoPrivado.match(/^data:[^;]+;base64,(.+)$/s);
+        if (!match) {
+          return res.status(500).json({ error: "Formato interno de comprovativo inválido." });
+        }
+        return res.send(Buffer.from(match[1], "base64"));
+      }
+
+      if (comp.caminhoPrivado.startsWith("kv:")) {
+        const chaveKv = comp.caminhoPrivado.slice(3);
+        const bindings = obterBindingsWorker();
+        const base64Kv = await bindings?.KV_COMPROVATIVOS?.get(chaveKv, { type: "text" });
+        if (!base64Kv) {
+          return res.status(404).json({ error: "Comprovativo não encontrado no armazenamento KV." });
+        }
+        return res.send(Buffer.from(base64Kv, "base64"));
+      }
+
       res.sendFile(comp.caminhoPrivado);
     } catch (error) {
       next(error);

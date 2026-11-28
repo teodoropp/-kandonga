@@ -1,14 +1,14 @@
-import { Router } from "express";
+import { Hono } from "hono";
 import { AuthController } from "../controllers/auth.controller";
 import { authenticateJWT } from "../middlewares/auth.middleware";
-import { authLimiter, pinLimiter } from "../middlewares/rateLimit.middleware";
+import { executarHandlers } from "../utils/honoExpressBridge";
 
-export const authRoutes = Router();
+export const authRoutes = new Hono();
 
-authRoutes.post("/register", authLimiter, AuthController.register);
-authRoutes.post("/registar-loja", authLimiter, AuthController.registerStore);
-authRoutes.post("/login", authLimiter, AuthController.login);
-authRoutes.post("/admin-login", authLimiter, AuthController.adminLogin);
-authRoutes.get("/me", authenticateJWT, AuthController.me);
-authRoutes.post("/verificar-pin", authenticateJWT, pinLimiter, AuthController.verifyPin);
-authRoutes.put("/pin", authenticateJWT, pinLimiter, AuthController.updatePin);
+authRoutes.post("/register", executarHandlers([AuthController.register]));
+authRoutes.post("/registar-loja", executarHandlers([AuthController.registerStore]));
+authRoutes.post("/login", executarHandlers([AuthController.login]));
+authRoutes.post("/admin-login", executarHandlers([AuthController.adminLogin]));
+authRoutes.get("/me", executarHandlers([authenticateJWT, AuthController.me]));
+authRoutes.post("/verificar-pin", executarHandlers([authenticateJWT, AuthController.verifyPin]));
+authRoutes.put("/pin", executarHandlers([authenticateJWT, AuthController.updatePin]));

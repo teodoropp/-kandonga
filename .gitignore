@@ -9,6 +9,8 @@ builds/
 /captures
 .expo/
 **/.expo/
+.wrangler/
+**/.wrangler/
 
 # Android / Gradle / IDE
 *.iml
@@ -31,6 +33,8 @@ local.properties
 # Variáveis de ambiente e segredos (NUNCA enviar para o GitHub)
 .env
 **/.env
+.dev.vars
+**/.dev.vars
 .env.local
 **/.env.local
 .env.*.local

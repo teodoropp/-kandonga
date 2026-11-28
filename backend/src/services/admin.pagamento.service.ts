@@ -382,7 +382,11 @@ export class AdminPagamentoService {
       throw new ErroNegocio("Comprovativo não encontrado.", 404);
     }
 
-    if (!fs.existsSync(comprovativo.caminhoPrivado)) {
+    const ehArmazenamentoSemDisco =
+      comprovativo.caminhoPrivado.startsWith("data:") ||
+      comprovativo.caminhoPrivado.startsWith("kv:");
+
+    if (!ehArmazenamentoSemDisco && !fs.existsSync(comprovativo.caminhoPrivado)) {
       throw new ErroNegocio("O ficheiro físico do comprovativo não foi encontrado no servidor.", 404);
     }
 

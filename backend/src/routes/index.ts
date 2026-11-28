@@ -1,4 +1,4 @@
-import { Router, Request, Response } from "express";
+import { Hono } from "hono";
 import { authRoutes } from "./auth.routes";
 import { productRouter } from "./product.routes";
 import { saleRoutes } from "./sale.routes";
@@ -13,59 +13,65 @@ import { AssinaturaController } from "../controllers/assinatura.controller";
 import { PublicidadeController } from "../controllers/publicidade.controller";
 import { AlertaController } from "../controllers/alerta.controller";
 import { redis } from "../config/redis.config";
+import { ehAmbienteCloudflareWorker } from "../config/runtime.config";
 import { obterEstadoBaseDados } from "../database/prisma";
+import { executarHandlers } from "../utils/honoExpressBridge";
 
-export const mainRouter = Router();
+export const mainRouter = new Hono();
 
-// Health Check Central
-mainRouter.get("/health", (req: Request, res: Response) => {
+// Health Check Central (sem expor credenciais ou dados sensíveis)
+mainRouter.get("/health", (c) => {
   const dbStatus = obterEstadoBaseDados();
-  res.json({
+  return c.json({
     status: "HEALTHY",
     version: "1.0.0",
-    service: "Meu Stock API / EGATE CLOUD",
+    service: "Meu Stock API / +Kandonga",
+    runtime: ehAmbienteCloudflareWorker() ? "Cloudflare Workers" : "Node.js",
     timestamp: new Date().toISOString(),
-    uptime: process.uptime(),
+    uptime:
+      typeof process !== "undefined" && typeof process.uptime === "function"
+        ? process.uptime()
+        : 0,
     database: dbStatus.modo,
-    databaseDetails: dbStatus,
-    redis: redis.status === "ready" ? "ONLINE" : "OFFLINE"
+    databaseConfigured: dbStatus.neonConfigurado,
+    redis: redis.status === "ready" ? "ONLINE" : "OFFLINE",
   });
 });
 
 // Painel e Rotas Administrativas
-mainRouter.use("/admin", adminRouter);
+mainRouter.route("/admin", adminRouter);
 
 // Planos, Assinaturas e Pagamentos
-mainRouter.get("/planos", AssinaturaController.listarPlanosEMetodos);
-mainRouter.use("/assinaturas", assinaturaRoutes);
-mainRouter.use("/pagamentos", assinaturaRoutes);
+mainRouter.get("/planos", executarHandlers([AssinaturaController.listarPlanosEMetodos]));
+mainRouter.route("/assinaturas", assinaturaRoutes);
+mainRouter.route("/pagamentos", assinaturaRoutes);
 
-// Rotas em Português para o App Móvel e Clientes
-mainRouter.use("/produtos", productRouter);
-mainRouter.use("/products", productRouter);
+// Rotas em Português e Inglês para o App Móvel e Clientes
+mainRouter.route("/produtos", productRouter);
+mainRouter.route("/products", productRouter);
 
-mainRouter.use("/vendas", saleRoutes);
-mainRouter.use("/sales", saleRoutes);
+mainRouter.route("/vendas", saleRoutes);
+mainRouter.route("/sales", saleRoutes);
 
-mainRouter.use("/fiados", fiadoRouter);
+mainRouter.route("/fiados", fiadoRouter);
 
-mainRouter.use("/fornecedores", fornecedorRouter);
-mainRouter.use("/suppliers", fornecedorRouter);
+mainRouter.route("/fornecedores", fornecedorRouter);
+mainRouter.route("/suppliers", fornecedorRouter);
 
 // Publicidade e Banners Públicos para o App Móvel
-mainRouter.get("/publicidade", PublicidadeController.listActive);
-mainRouter.get("/banners", PublicidadeController.listActive);
+mainRouter.get("/publicidade", executarHandlers([PublicidadeController.listActive]));
+mainRouter.get("/banners", executarHandlers([PublicidadeController.listActive]));
 
 // Alertas Públicos para o App Móvel
-mainRouter.get("/alertas", AlertaController.listActive);
+mainRouter.get("/alertas", executarHandlers([AlertaController.listActive]));
 
-mainRouter.use("/auth", authRoutes);
-mainRouter.use("/autenticacao", authRoutes);
+mainRouter.route("/auth", authRoutes);
+mainRouter.route("/autenticacao", authRoutes);
 
-mainRouter.use("/painel", dashboardRoutes);
-mainRouter.use("/dashboard", dashboardRoutes);
+mainRouter.route("/painel", dashboardRoutes);
+mainRouter.route("/dashboard", dashboardRoutes);
 
-mainRouter.use("/ia", aiRoutes);
-mainRouter.use("/ai", aiRoutes);
+mainRouter.route("/ia", aiRoutes);
+mainRouter.route("/ai", aiRoutes);
 
-mainRouter.use("/upload", uploadRoutes);
+mainRouter.route("/upload", uploadRoutes);

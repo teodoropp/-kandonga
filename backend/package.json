@@ -10,9 +10,14 @@
     "migrate": "prisma migrate deploy",
     "migrate:dev": "prisma migrate dev",
     "prisma:generate": "prisma generate",
-    "prisma:studio": "prisma studio"
+    "prisma:studio": "prisma studio",
+    "worker:dev": "wrangler dev",
+    "worker:dry-run": "wrangler deploy --dry-run",
+    "worker:deploy": "wrangler deploy",
+    "worker:types": "wrangler types"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.11",
     "@neondatabase/serverless": "^0.10.4",
     "@prisma/adapter-neon": "^5.22.0",
     "@prisma/client": "^5.12.1",
@@ -22,6 +27,7 @@
     "express": "^4.19.2",
     "express-rate-limit": "^7.2.0",
     "helmet": "^7.1.0",
+    "hono": "^4.13.23",
     "ioredis": "^5.3.2",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
@@ -29,6 +35,7 @@
     "ws": "^8.23.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261127.1",
     "@types/bcryptjs": "^2.4.6",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
@@ -39,6 +46,7 @@
     "@types/ws": "^8.18.2",
     "prisma": "^5.12.1",
     "ts-node-dev": "^2.0.0",
-    "typescript": "^5.4.5"
+    "typescript": "^5.4.5",
+    "wrangler": "^4.169.0"
   }
 }

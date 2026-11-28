@@ -9,11 +9,12 @@ export class UploadController {
         return res.status(400).json({ error: "Nenhum ficheiro foi enviado." });
       }
 
-      const fileUrl = `${ENV.API_BASE_URL}/uploads/${req.file.filename}`;
+      const nomeFicheiro = req.file.filename || `mem-${Date.now()}-${req.file.originalname}`;
+      const fileUrl = `${ENV.API_BASE_URL}/uploads/${nomeFicheiro}`;
 
       res.status(201).json({
         message: "Ficheiro carregado com sucesso.",
-        filename: req.file.filename,
+        filename: nomeFicheiro,
         originalName: req.file.originalname,
         size: req.file.size,
         mimetype: req.file.mimetype,

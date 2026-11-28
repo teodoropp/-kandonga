@@ -1,55 +1,110 @@
-import express, { Request, Response } from "express";
-import helmet from "helmet";
-import morgan from "morgan";
+/**
+ * Aplicação Principal Hono (+Kandonga API)
+ * Compatível nativamente com Cloudflare Workers e Node.js (@hono/node-server).
+ */
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import fs from "fs";
 import path from "path";
 import { ENV } from "./config/env.config";
-import { corsMiddleware } from "./middlewares/cors.middleware";
-import { apiLimiter } from "./middlewares/rateLimit.middleware";
-import { errorHandler } from "./middlewares/errorHandler.middleware";
+import { ehAmbienteCloudflareWorker } from "./config/runtime.config";
 import { mainRouter } from "./routes";
 
-export const app = express();
+export const app = new Hono();
 
-// Middlewares essenciais de segurança e utilitários
-app.use(helmet({
-  crossOriginResourcePolicy: { policy: "cross-origin" }
-}));
+// Cabeçalhos de segurança equivalentes ao Helmet
+app.use("*", async (c, next) => {
+  await next();
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("X-Frame-Options", "SAMEORIGIN");
+  c.header("Referrer-Policy", "no-referrer");
+  c.header("Cross-Origin-Resource-Policy", "cross-origin");
+});
 
-app.use(corsMiddleware);
-app.use(apiLimiter);
-app.use(express.json({ limit: "10mb" }));
-app.use(express.urlencoded({ extended: true, limit: "10mb" }));
+// Política CORS dinâmica
+app.use(
+  "*",
+  cors({
+    origin: (origin) => {
+      if (!origin) return "*";
+      if (ENV.ALLOWED_ORIGINS.includes("*") || ENV.ALLOWED_ORIGINS.includes(origin)) {
+        return origin;
+      }
+      return "";
+    },
+    credentials: true,
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept"],
+  })
+);
 
-if (ENV.NODE_ENV !== "test") {
-  app.use(morgan("combined"));
+// Servir diretório de uploads públicos apenas em Node.js tradicional
+if (!ehAmbienteCloudflareWorker()) {
+  app.get("/uploads/:filename", async (c) => {
+    const filename = path.basename(c.req.param("filename"));
+    const fullPath = path.join(ENV.UPLOAD_DIR, filename);
+    if (!fs.existsSync(fullPath)) {
+      return c.json({ error: "Ficheiro não encontrado." }, 404);
+    }
+    const buf = fs.readFileSync(fullPath);
+    return new Response(new Uint8Array(buf), { status: 200 });
+  });
 }
 
-// Servir diretório de uploads públicos
-app.use("/uploads", express.static(ENV.UPLOAD_DIR));
-
 // Rota raiz de status
-app.get("/", (req: Request, res: Response) => {
-  res.json({
+app.get("/", (c) => {
+  return c.json({
     name: "Meu Stock API",
     status: "ONLINE",
     version: "1.0.0",
     docs: "/api/health",
-    cloud: "EGATE CLOUD"
+    runtime: ehAmbienteCloudflareWorker() ? "Cloudflare Workers" : "Node.js",
   });
 });
 
-// Endpoint global /health
-app.get("/health", (req: Request, res: Response) => {
-  res.json({
+// Endpoint global /health (sem expor informações sensíveis)
+app.get("/health", (c) => {
+  return c.json({
     status: "OK",
-    service: "Meu Stock API / EGATE CLOUD",
+    service: "Meu Stock API / +Kandonga",
+    runtime: ehAmbienteCloudflareWorker() ? "Cloudflare Workers" : "Node.js",
     timestamp: new Date().toISOString(),
-    uptime: process.uptime()
+    uptime:
+      typeof process !== "undefined" && typeof process.uptime === "function"
+        ? process.uptime()
+        : 0,
   });
 });
 
 // Montar rotas principais sob /api
-app.use("/api", mainRouter);
+app.route("/api", mainRouter);
 
-// Middleware global de tratamento de erros
-app.use(errorHandler);
+// Tratamento global de erros preservando o formato JSON original
+app.onError((err: any, c) => {
+  const statusCode = err?.statusCode || err?.status || 500;
+  const message = err?.message || "Erro interno do servidor.";
+
+  if (err?.code === "P2002") {
+    return c.json(
+      {
+        error: "Conflito: Já existe um registo com esse valor único.",
+        details: err?.meta?.target,
+      },
+      409
+    );
+  }
+
+  if (err?.code === "P2025") {
+    return c.json({ error: "Registo não encontrado na base de dados." }, 404);
+  }
+
+  console.error(`[ERROR] ${statusCode} - ${message}`);
+
+  return c.json(
+    {
+      error: message,
+      ...(ENV.NODE_ENV === "development" && err?.stack ? { stack: err.stack } : {}),
+    },
+    statusCode
+  );
+});

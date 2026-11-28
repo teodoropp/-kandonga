@@ -1,31 +1,37 @@
-import dns from "dns";
+/**
+ * Configuração da Base de Dados PostgreSQL (Neon Serverless + Hyperdrive + Fallback Local Node)
+ */
 import { PrismaClient } from "@prisma/client";
 import { Pool, neonConfig } from "@neondatabase/serverless";
 import { PrismaNeon } from "@prisma/adapter-neon";
-import ws from "ws";
 import { ENV } from "../config/env.config";
+import { ehAmbienteCloudflareWorker } from "../config/runtime.config";
 
-// Garante resolução IPv4 prioritária no Windows (evita bloqueios de IPv6 link-local)
-dns.setDefaultResultOrder("ipv4first");
+// Em Cloudflare Workers o WebSocket é nativo; em Node.js tradicional usamos o pacote 'ws'
+if (!ehAmbienteCloudflareWorker()) {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    neonConfig.webSocketConstructor = require("ws");
+  } catch {
+    // Ignora se 'ws' não estiver disponível
+  }
+}
 
-// Configura Neon Serverless:
-// - poolQueryViaFetch = true: queries normais usam HTTPS stateless (imune a ECONNRESET de Wi-Fi/NAT)
-// - webSocketConstructor = ws: usado automaticamente apenas para $transaction interativas
-neonConfig.webSocketConstructor = ws;
+// Consultas normais usam HTTPS stateless (compatível com Workers e imune a ECONNRESET)
 neonConfig.poolQueryViaFetch = true;
 
-export type ModoBaseDados = "NEON_CLOUD" | "LOCAL_FALLBACK" | "INDEFINIDO";
+export type ModoBaseDados = "NEON_CLOUD" | "CLOUDFLARE_HYPERDRIVE" | "LOCAL_FALLBACK" | "INDEFINIDO";
 
 const isNeonUrl = (url: string): boolean =>
   url.includes("neon.tech") || url.includes("neon.");
 
-function criarClienteNeon(): PrismaClient | null {
-  if (!ENV.DATABASE_URL) return null;
+function criarClienteComUrl(connectionString: string): PrismaClient | null {
+  if (!connectionString) return null;
 
-  if (isNeonUrl(ENV.DATABASE_URL)) {
+  if (isNeonUrl(connectionString) || ehAmbienteCloudflareWorker()) {
     const pool = new Pool({
-      connectionString: ENV.DATABASE_URL,
-      max: 5,
+      connectionString,
+      max: ehAmbienteCloudflareWorker() ? 1 : 5,
       idleTimeoutMillis: 5000,
       connectionTimeoutMillis: 10000,
     });
@@ -40,13 +46,13 @@ function criarClienteNeon(): PrismaClient | null {
   }
 
   return new PrismaClient({
-    datasources: { db: { url: ENV.DATABASE_URL } },
+    datasources: { db: { url: connectionString } },
     log: ENV.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
   });
 }
 
 function criarClienteLocal(): PrismaClient | null {
-  if (!ENV.LOCAL_DATABASE_URL) return null;
+  if (ehAmbienteCloudflareWorker() || !ENV.LOCAL_DATABASE_URL) return null;
   return new PrismaClient({
     datasources: { db: { url: ENV.LOCAL_DATABASE_URL } },
     log: ENV.NODE_ENV === "development" ? ["error", "warn"] : ["error"],
@@ -70,12 +76,13 @@ async function testarCliente(cliente: PrismaClient, timeoutMs = 6000): Promise<b
 let clienteNeon: PrismaClient | null = null;
 let clienteLocal: PrismaClient | null = null;
 let clienteAtivo: PrismaClient | null = null;
+let urlAtivaWorker = "";
 let modoAtivo: ModoBaseDados = "INDEFINIDO";
 let monitorIniciado = false;
 
 function garantirClienteInicial(): PrismaClient {
   if (!clienteAtivo) {
-    clienteNeon = clienteNeon || criarClienteNeon();
+    clienteNeon = clienteNeon || criarClienteComUrl(ENV.DATABASE_URL);
     clienteLocal = clienteLocal || criarClienteLocal();
     clienteAtivo = clienteNeon || clienteLocal || new PrismaClient();
   }
@@ -83,12 +90,35 @@ function garantirClienteInicial(): PrismaClient {
 }
 
 /**
- * Inicializa a conexão híbrida:
+ * Configura a ligação à Neon PostgreSQL no contexto de Cloudflare Workers.
+ * Prioriza a string do Hyperdrive (se configurada) e faz fallback para DATABASE_URL da Neon.
+ */
+export function configurarBaseDadosWorker(
+  connectionString: string,
+  usandoHyperdrive = false
+): void {
+  if (!connectionString) return;
+
+  // Reutiliza o cliente se a connection string do isolado não mudou
+  if (clienteAtivo && urlAtivaWorker === connectionString) {
+    return;
+  }
+
+  const novoCliente = criarClienteComUrl(connectionString);
+  if (novoCliente) {
+    clienteAtivo = novoCliente;
+    urlAtivaWorker = connectionString;
+    modoAtivo = usandoHyperdrive ? "CLOUDFLARE_HYPERDRIVE" : "NEON_CLOUD";
+  }
+}
+
+/**
+ * Inicializa a conexão híbrida em ambiente Node.js tradicional:
  *  1. Tenta conectar à Neon Cloud (HTTPS/WSS via @prisma/adapter-neon)
  *  2. Se não houver internet ou a Neon falhar, ativa automaticamente o PostgreSQL Local
  */
 export async function inicializarBaseDados(): Promise<ModoBaseDados> {
-  clienteNeon = clienteNeon || criarClienteNeon();
+  clienteNeon = clienteNeon || criarClienteComUrl(ENV.DATABASE_URL);
   clienteLocal = clienteLocal || criarClienteLocal();
 
   if (clienteNeon) {
@@ -120,33 +150,31 @@ export async function inicializarBaseDados(): Promise<ModoBaseDados> {
   );
 }
 
-/** Monitora periodicamente a conectividade para alternar entre Neon e Local automaticamente. */
+/**
+ * Verifica periodicamente (apenas em Node.js tradicional) se a ligação primária voltou.
+ */
 function iniciarMonitorConexao() {
-  if (monitorIniciado || !clienteNeon || !clienteLocal) return;
+  if (monitorIniciado || ehAmbienteCloudflareWorker()) return;
   monitorIniciado = true;
 
   setInterval(async () => {
-    try {
-      if (modoAtivo === "LOCAL_FALLBACK" && clienteNeon) {
-        const neonVoltou = await testarCliente(clienteNeon, 6000);
-        if (neonVoltou) {
-          clienteAtivo = clienteNeon;
-          modoAtivo = "NEON_CLOUD";
-          console.log("🔄 Ligação à internet restaurada! Alternado automaticamente para NEON CLOUD.");
-        }
-      } else if (modoAtivo === "NEON_CLOUD" && clienteNeon && clienteLocal) {
-        const neonOk = await testarCliente(clienteNeon, 6000);
-        if (!neonOk) {
-          const localOk = await testarCliente(clienteLocal, 3000);
-          if (localOk) {
-            clienteAtivo = clienteLocal;
-            modoAtivo = "LOCAL_FALLBACK";
-            console.warn("⚠️ Neon inacessível. Alternado automaticamente para POSTGRESQL LOCAL.");
-          }
+    if (modoAtivo === "LOCAL_FALLBACK" && clienteNeon) {
+      const neonVoltou = await testarCliente(clienteNeon, 4000);
+      if (neonVoltou) {
+        clienteAtivo = clienteNeon;
+        modoAtivo = "NEON_CLOUD";
+        console.log("🔄 Ligação à internet restaurada! Base de dados comutada para NEON CLOUD.");
+      }
+    } else if (modoAtivo === "NEON_CLOUD" && clienteNeon && clienteLocal) {
+      const neonOk = await testarCliente(clienteNeon, 4000);
+      if (!neonOk) {
+        const localOk = await testarCliente(clienteLocal, 3000);
+        if (localOk) {
+          clienteAtivo = clienteLocal;
+          modoAtivo = "LOCAL_FALLBACK";
+          console.warn("⚠️ Ligação à Neon Cloud perdida. A operar em POSTGRESQL LOCAL (Offline).");
         }
       }
-    } catch {
-      // Ignora erros transitórios no monitor
     }
   }, 30000);
 }
@@ -154,21 +182,19 @@ function iniciarMonitorConexao() {
 export function obterEstadoBaseDados() {
   return {
     modo: modoAtivo,
-    neonConfigurada: !!ENV.DATABASE_URL,
-    localConfigurada: !!ENV.LOCAL_DATABASE_URL,
+    neonConfigurado: Boolean(ENV.DATABASE_URL),
+    localConfigurado: Boolean(ENV.LOCAL_DATABASE_URL),
   };
 }
 
 /**
- * Proxy transparente que delega todas as operações Prisma para o cliente ativo
- * (Neon Cloud ou PostgreSQL Local), permitindo alternância sem reiniciar o servidor.
+ * Proxy transparente que encaminha todas as chamadas `prisma.tabela.*`
+ * para o cliente ativo no momento (Neon Cloud, Hyperdrive ou PostgreSQL Local).
  */
 export const prisma: PrismaClient = new Proxy({} as PrismaClient, {
   get(_target, prop) {
-    const atual = garantirClienteInicial();
-    const valor = Reflect.get(atual, prop, atual);
-    return typeof valor === "function" ? valor.bind(atual) : valor;
+    const cliente = garantirClienteInicial() as any;
+    const valor = cliente[prop];
+    return typeof valor === "function" ? valor.bind(cliente) : valor;
   },
 });
-
-export default prisma;

@@ -1,0 +1,34 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kandonga-api",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-27",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  // Variáveis públicas não sensíveis (secrets como DATABASE_URL, JWT_SECRET e GEMINI_API_KEY
+  // devem ser configurados via `npx wrangler secret put <NOME>` ou painel da Cloudflare)
+  "vars": {
+    "NODE_ENV": "production",
+    "JWT_EXPIRES_IN": "8h",
+    "ALLOWED_ORIGINS": "*"
+  }
+  // Para ativar o Cloudflare Hyperdrive (após criar com `npx wrangler hyperdrive create`):
+  // "hyperdrive": [
+  //   {
+  //     "binding": "HYPERDRIVE",
+  //     "id": "SUBSTITUIR_PELO_ID_DO_HYPERDRIVE"
+  //   }
+  // ],
+  // Para ativar Cloudflare KV opcional para comprovativos:
+  // "kv_namespaces": [
+  //   {
+  //     "binding": "KV_COMPROVATIVOS",
+  //     "id": "SUBSTITUIR_PELO_ID_DO_KV"
+  //   }
+  // ]
+}

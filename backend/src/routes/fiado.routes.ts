@@ -1,13 +1,12 @@
-import { Router } from "express";
+import { Hono } from "hono";
 import { FiadoController } from "../controllers/fiado.controller";
 import { authenticateJWT } from "../middlewares/auth.middleware";
 import { requireLoja } from "../middlewares/loja.middleware";
+import { executarHandlers } from "../utils/honoExpressBridge";
 
-export const fiadoRouter = Router();
+export const fiadoRouter = new Hono();
 
 // Fiados são dados privados da loja — exigem sessão válida E loja associada.
-fiadoRouter.use(authenticateJWT, requireLoja);
-
-fiadoRouter.get("/", FiadoController.list);
-fiadoRouter.post("/", FiadoController.create);
-fiadoRouter.put("/:id/liquidar", FiadoController.liquidar);
+fiadoRouter.get("/", executarHandlers([authenticateJWT, requireLoja, FiadoController.list]));
+fiadoRouter.post("/", executarHandlers([authenticateJWT, requireLoja, FiadoController.create]));
+fiadoRouter.put("/:id/liquidar", executarHandlers([authenticateJWT, requireLoja, FiadoController.liquidar]));

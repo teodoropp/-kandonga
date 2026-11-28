@@ -1,23 +1,42 @@
+/**
+ * Configuração de Cache Redis (Opcional em Node.js; desativado automaticamente em Cloudflare Workers)
+ */
 import Redis from "ioredis";
 import { ENV } from "./env.config";
+import { ehAmbienteCloudflareWorker } from "./runtime.config";
 
-export const redis = new Redis(ENV.REDIS_URL, {
-  lazyConnect: true,
-  maxRetriesPerRequest: 2,
-  enableOfflineQueue: false
-});
+const criarClienteRedis = (): any => {
+  if (ehAmbienteCloudflareWorker()) {
+    return {
+      status: "disabled",
+      get: async () => null,
+      set: async () => undefined,
+    };
+  }
 
-redis.on("error", (err) => {
-  // Gracefully handle redis connection errors in offline/local mode
-});
-
-redis.connect()
-  .then(() => {
-    console.log("✅ Conectado ao Redis com sucesso.");
-  })
-  .catch((err) => {
-    console.warn("⚠️ Conexão ao Redis indisponível (Modo sem cache/offline):", err.message);
+  const cliente = new Redis(ENV.REDIS_URL, {
+    lazyConnect: true,
+    maxRetriesPerRequest: 2,
+    enableOfflineQueue: false,
   });
+
+  cliente.on("error", () => {
+    // Trata graciosamente erros de ligação Redis em modo offline/local
+  });
+
+  cliente
+    .connect()
+    .then(() => {
+      console.log("✅ Conectado ao Redis com sucesso.");
+    })
+    .catch((err) => {
+      console.warn("⚠️ Conexão ao Redis indisponível (Modo sem cache/offline):", err.message);
+    });
+
+  return cliente;
+};
+
+export const redis = criarClienteRedis();
 
 export const getCache = async (key: string): Promise<string | null> => {
   try {
@@ -30,7 +49,11 @@ export const getCache = async (key: string): Promise<string | null> => {
   return null;
 };
 
-export const setCache = async (key: string, value: string, ttlSeconds: number = 300): Promise<void> => {
+export const setCache = async (
+  key: string,
+  value: string,
+  ttlSeconds: number = 300
+): Promise<void> => {
   try {
     if (redis.status === "ready") {
       await redis.set(key, value, "EX", ttlSeconds);

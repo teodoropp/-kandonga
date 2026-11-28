@@ -1,8 +1,11 @@
-import { Router } from "express";
+import { Hono } from "hono";
 import { UploadController } from "../controllers/upload.controller";
 import { authenticateJWT } from "../middlewares/auth.middleware";
-import { uploadMiddleware } from "../middlewares/upload.middleware";
+import { executarHandlers } from "../utils/honoExpressBridge";
 
-export const uploadRoutes = Router();
+export const uploadRoutes = new Hono();
 
-uploadRoutes.post("/", authenticateJWT, uploadMiddleware.single("file"), UploadController.uploadFile);
+uploadRoutes.post(
+  "/",
+  executarHandlers([authenticateJWT, UploadController.uploadFile], { campoFicheiro: "file" })
+);
